@@ -228,6 +228,9 @@ def run_cfg(cfg):
 def summarize():
     R_all = [json.load(open(f)) for f in glob.glob(os.path.join(args.out, "runs", "*.json"))]
     R = [r for r in R_all if "error" not in r]
+    for r in R:  # files from an older script version have no "diverged" field: non-finite errors mean diverged
+        if not all(math.isfinite(float(r.get(k, float("nan")))) for k in ("theta_error", "val_rmse", "test_rmse")):
+            r["diverged"] = True
     n_err = len(R_all) - len(R)
     n_div = sum(1 for r in R if r.get("diverged"))
     out = {}

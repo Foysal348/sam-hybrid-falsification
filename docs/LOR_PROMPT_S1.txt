@@ -15,7 +15,7 @@ New job (a different paper): arXiv 2602.06837, sharpness-aware hybrid model lear
    python -c "import torch, numpy, scipy; print(torch.__version__, numpy.__version__, scipy.__version__); print(torch.__config__.parallel_info())" | tee results/versions.txt
    pip freeze > results/pip_freeze.txt; lscpu > results/lscpu.txt; nproc | tee results/nproc.txt
    ```
-   Expected sha256: a17c4219791db6daeff1063fb20ed6dd2b3671da2edc39c1286c72e29f264176  (if it differs, tell me and stop).
+   Expected sha256: a8e30d8b96a0e2b05ab9fdece4be99f4ca920ddc5e8942ae9bd3591b57a463e5  (if it differs, tell me and stop).
 
 3. Run on VM shard<i> (i = 0..6), from ~/sam, all output to logs:
    ```
@@ -273,6 +273,9 @@ def run_cfg(cfg):
 def summarize():
     R_all = [json.load(open(f)) for f in glob.glob(os.path.join(args.out, "runs", "*.json"))]
     R = [r for r in R_all if "error" not in r]
+    for r in R:  # files from an older script version have no "diverged" field: non-finite errors mean diverged
+        if not all(math.isfinite(float(r.get(k, float("nan")))) for k in ("theta_error", "val_rmse", "test_rmse")):
+            r["diverged"] = True
     n_err = len(R_all) - len(R)
     n_div = sum(1 for r in R if r.get("diverged"))
     out = {}
