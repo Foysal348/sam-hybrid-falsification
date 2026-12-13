@@ -7,6 +7,7 @@ New job (a different paper): arXiv 2602.06837, sharpness-aware hybrid model lear
    mkdir -p ~/sam/falsify ~/sam/results ~/sam/logs && cd ~/sam
    # save the script below as falsify/sam_bench.py EXACTLY as given (do not edit it)
    sha256sum falsify/sam_bench.py
+   apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv python3.12-venv
    python3 -m venv /opt/sam && source /opt/sam/bin/activate
    pip install -q --upgrade pip
    pip install -q torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
