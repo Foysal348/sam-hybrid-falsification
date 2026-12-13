@@ -40,7 +40,7 @@ import time
 import numpy as np
 
 p = argparse.ArgumentParser()
-p.add_argument("--mode", required=True, choices=["calib", "run", "all", "summarize", "timing", "solvercheck"])
+p.add_argument("--mode", required=True, choices=["calib", "run", "all", "summarize", "verdict", "timing", "solvercheck"])
 p.add_argument("--method", default="erm")
 p.add_argument("--hp", type=float, default=0.0)
 p.add_argument("--seed", type=int, default=0)
@@ -114,6 +114,10 @@ def get_a():
 def train_one(method, hp, seed, a, iters):
     import torch
     torch.set_num_threads(1)
+    try:
+        torch.set_num_interop_threads(1)
+    except RuntimeError:  # already set in this worker process
+        pass
     torch.manual_seed(seed)
     D = make_data(a)
     T = {s: {k: torch.tensor(v, dtype=torch.float32) for k, v in D[s].items()} for s in D}
@@ -153,6 +157,7 @@ def train_one(method, hp, seed, a, iters):
         return l
 
     t0 = time.time()
+    diverged_at = None
     for it in range(iters):
         opt.zero_grad()
         if method in ("sam", "asam", "fsam"):
@@ -181,17 +186,25 @@ def train_one(method, hp, seed, a, iters):
             l.backward()
         opt.step()
         sched.step()
-        if not math.isfinite(float(l.detach())):
+        if not math.isfinite(float(l.detach())) or not math.isfinite(float(alpha_t.detach())):
+            diverged_at = it
             break
     with torch.no_grad():
         res = dict(method=method, hp=hp, seed=seed, a=a, iters=iters, alpha_hat=float(alpha_t),
-                   theta_error=abs(float(alpha_t) - ALPHA), train_loss=float(l.detach()), wall_s=time.time() - t0)
+                   theta_error=abs(float(alpha_t) - ALPHA), train_loss=float(l.detach()), wall_s=time.time() - t0,
+                   diverged=diverged_at is not None, diverged_at=diverged_at)
         for s in ["val", "test"]:
             yp = predict(T[s]["x"])
             res[f"{s}_rmse"] = float(torch.sqrt(((yp - T[s]["y"]) ** 2).mean()))
             res[f"{s}_rmse_clean"] = float(torch.sqrt(((yp - T[s]["clean"][:, 1:]) ** 2).mean()))
             # per-sequence RMSE: sqrt(mean over pairs of ||y - y_hat||_F^2), the likely scale of the paper's y-error
             res[f"{s}_rmse_seq"] = float(torch.sqrt(((yp - T[s]["y"]) ** 2).sum((1, 2)).mean()))
+    if res["diverged"] or not all(math.isfinite(res[k]) for k in ("theta_error", "val_rmse", "test_rmse")):
+        # a diverged run can never be selected: its errors are +inf, never NaN (NaN breaks min())
+        res["diverged"] = True
+        for k in ("theta_error", "val_rmse", "test_rmse", "val_rmse_seq", "test_rmse_seq", "val_rmse_clean",
+                  "test_rmse_clean"):
+            res[k] = float("inf")
     return res
 
 
@@ -204,15 +217,19 @@ def run_cfg(cfg):
         r = train_one(method, hp, seed, a, iters)
     except Exception as e:  # noqa: BLE001
         r = dict(method=method, hp=hp, seed=seed, error=repr(e))
-    json.dump(r, open(f, "w"), indent=1)
+    with open(f + ".tmp", "w") as fh:  # atomic: a killed worker never leaves a truncated result file
+        json.dump(r, fh, indent=1)
+    os.replace(f + ".tmp", f)
     print(json.dumps(r), flush=True)
     return r
 
 
 # ------------------------------------------------------------------------------------------------------- summarize
 def summarize():
-    R = [json.load(open(f)) for f in glob.glob(os.path.join(args.out, "runs", "*.json"))]
-    R = [r for r in R if "error" not in r]
+    R_all = [json.load(open(f)) for f in glob.glob(os.path.join(args.out, "runs", "*.json"))]
+    R = [r for r in R_all if "error" not in r]
+    n_err = len(R_all) - len(R)
+    n_div = sum(1 for r in R if r.get("diverged"))
     out = {}
     for m in GRID:
         cells = {}
@@ -220,6 +237,8 @@ def summarize():
             rs = [r for r in R if r["method"] == m and abs(r["hp"] - hp) < 1e-12]
             if len(rs) < len(SEEDS):
                 continue
+            if any(r.get("diverged") for r in rs):
+                continue  # a hyperparameter with any diverged seed is not selectable (reported in the counts)
             te = np.array([r["theta_error"] for r in rs])
             cells[hp] = dict(theta_mean=te.mean(), theta_sd=te.std(ddof=1), val_rmse=np.mean([r["val_rmse"] for r in rs]),
                              test_rmse=np.mean([r["test_rmse"] for r in rs]),
@@ -239,7 +258,44 @@ def summarize():
               f"| {b['hp']:<6g} {100 * b['theta_mean']:6.2f} +- {100 * b['theta_sd']:5.2f}  {100 * b['test_rmse']:6.3f}")
     print("paper Table 1 (x1e-2): erm 30.8+-2.25, p-reg 13.4+-2.41, f-reg 18.7+-3.67, sam 1.32+-0.65, asam 3.22, "
           "fsam 1.32+-0.91; y-error 6.74, 6.45, 6.75, 6.43, 6.46, 6.43")
+    print(f"runs: {len(R_all)} files, {n_err} with an error field, {n_div} diverged")
     json.dump(out, open(os.path.join(args.out, "summary.json"), "w"), indent=1, default=float)
+    return out, len(R_all), n_err, n_div
+
+
+def verdict():
+    """The README decision rule, applied mechanically to the merged results/runs/ of all shards."""
+    out, n_files, n_err, n_div = summarize()
+    expected = sum(len(v) for v in GRID.values()) * len(SEEDS)
+    print(f"\nVERDICT INPUT: {n_files} run files (expected {expected}), {n_err} errors, {n_div} diverged")
+    if n_files != expected or any(m not in out for m in ("erm", "p-reg", "f-reg", "sam", "fsam")):
+        print("VERDICT: cannot be evaluated (missing runs or methods)")
+        return
+    th = {m: out[m]["select_by_theta"] for m in out}
+    worst_base = min(th["p-reg"]["theta_mean"], th["f-reg"]["theta_mean"])
+    gate = all(3 * th[m]["theta_mean"] <= worst_base for m in ("sam", "fsam")) and \
+        all(th["erm"]["theta_mean"] >= th[m]["theta_mean"] for m in out if m != "erm")
+    print(f"GATE (theta selection): sam {th['sam']['theta_mean']:.4f}, fsam {th['fsam']['theta_mean']:.4f}, "
+          f"p-reg {th['p-reg']['theta_mean']:.4f}, f-reg {th['f-reg']['theta_mean']:.4f}, erm {th['erm']['theta_mean']:.4f}"
+          f" -> {'PASS' if gate else 'FAIL'}")
+    va = {m: out[m]["select_by_val"] for m in out}
+    base = min(("p-reg", "f-reg"), key=lambda m: va[m]["theta_mean"])
+    b = va[base]
+    keeps = {}
+    for m in ("sam", "fsam"):
+        s_ = va[m]
+        ratio = b["theta_mean"] / s_["theta_mean"] if s_["theta_mean"] > 0 else float("inf")
+        overlap = (s_["theta_mean"] + s_["theta_sd"]) >= (b["theta_mean"] - b["theta_sd"])
+        keeps[m] = ratio >= 3 and not overlap
+        print(f"STEP 2 (val selection): {m} hp {s_['hp']:g} theta {s_['theta_mean']:.4f} +- {s_['theta_sd']:.4f} vs {base} "
+              f"hp {b['hp']:g} theta {b['theta_mean']:.4f} +- {b['theta_sd']:.4f}: ratio {ratio:.2f}x, "
+              f"intervals {'overlap' if overlap else 'separate'} -> {'KEEPS' if keeps[m] else 'LOSES'} advantage")
+    if not gate:
+        v = "INCONCLUSIVE (fidelity gate failed)"
+    else:
+        lost = sum(not k for k in keeps.values())
+        v = {2: "FALSIFIED", 1: "PARTIALLY FALSIFIED", 0: "NOT FALSIFIED"}[lost]
+    print("VERDICT:", v, flush=True)
 
 
 def solvercheck():
@@ -279,5 +335,7 @@ if __name__ == "__main__":
         with mp.get_context("spawn").Pool(args.workers) as pool:
             list(pool.imap_unordered(run_cfg, cfgs))
         summarize()
+    elif args.mode == "verdict":
+        verdict()
     else:
         summarize()

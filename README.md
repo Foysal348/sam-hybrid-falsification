@@ -34,7 +34,10 @@ Grid (updated before any training run, after reading the arXiv v2 HTML figures):
    - The paper's ordering must reappear in my runs: sam and fsam at least 3x below both p-reg and f-reg, and erm the worst.
    - If it does not, my reimplementation has not reproduced the paper, and the verdict is **INCONCLUSIVE** (I report it as such and claim nothing).
 2. **Deciding test.** I select each method's hyperparameter by mean validation RMSE, without the true α. For each of sam and fsam, I compare against the better of p-reg and f-reg under the same selection.
+   - "Better" means the lower mean θ-error at its own validation-selected hyperparameter. Validation RMSE is `val_rmse` (one-step-ahead targets with noise, the data a user would have). SD is the sample SD (ddof = 1) over the 5 seeds.
    - The SAM method keeps its advantage only if its mean θ-error is at least 3x smaller **and** its mean ± SD interval does not overlap the baseline's.
+   - A hyperparameter value with any diverged seed (non-finite loss or α) is not selectable under either selection; the number of diverged runs is reported. `python falsify/sam_bench.py --mode verdict --out <merged results>` applies steps 1–3 mechanically and refuses to give a verdict unless all 215 runs are present.
+   - The data are the same for every seed (fixed data seed), so the seed SD reflects initialisation noise only. The initial-condition range a = 0.85 is fixed from calibration (`results/calib.json`) before any training run.
 3. **FALSIFIED** if the gate passes and both sam and fsam lose their advantage in step 2.
    - **PARTIALLY FALSIFIED** if exactly one of them loses it.
    - **NOT FALSIFIED** if both keep it.

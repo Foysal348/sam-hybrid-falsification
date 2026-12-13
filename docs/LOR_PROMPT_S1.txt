@@ -4,30 +4,38 @@ New job (a different paper): arXiv 2602.06837, sharpness-aware hybrid model lear
 
 2. Setup on every VM:
    ```
-   mkdir -p ~/sam/falsify && cd ~/sam
+   mkdir -p ~/sam/falsify ~/sam/results ~/sam/logs && cd ~/sam
    # save the script below as falsify/sam_bench.py EXACTLY as given (do not edit it)
    sha256sum falsify/sam_bench.py
-   python3 -m pip install -q torch --index-url https://download.pytorch.org/whl/cpu
-   python3 -m pip install -q numpy scipy
-   python3 -c "import torch, numpy, scipy; print(torch.__version__, numpy.__version__, scipy.__version__)"
+   python3 -m venv /opt/sam && source /opt/sam/bin/activate
+   pip install -q --upgrade pip
+   pip install -q torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+   pip install -q numpy==2.2.6 scipy==1.15.3
+   python -c "import torch, numpy, scipy; print(torch.__version__, numpy.__version__, scipy.__version__); print(torch.__config__.parallel_info())" | tee results/versions.txt
+   pip freeze > results/pip_freeze.txt; lscpu > results/lscpu.txt; nproc | tee results/nproc.txt
    ```
-   Expected sha256: 31f519e4603b751689eda49a661a54f1bf60617a2d71435cc2c5ae2fa39f527f  (if it differs, tell me and stop).
+   Expected sha256: a17c4219791db6daeff1063fb20ed6dd2b3671da2edc39c1286c72e29f264176  (if it differs, tell me and stop).
 
 3. Run on VM shard<i> (i = 0..6), from ~/sam, all output to logs:
    ```
-   mkdir -p logs
+   source /opt/sam/bin/activate
    export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
-   python3 falsify/sam_bench.py --mode calib --out results > logs/calib.log 2>&1
-   python3 falsify/sam_bench.py --mode solvercheck --a 0.85 --out results > logs/solvercheck.log 2>&1
-   python3 falsify/sam_bench.py --mode all --a 0.85 --workers 31 --shard <i>/7 --out results > logs/all_shard<i>.log 2>&1
-   tar czf sam_results_shard<i>.tgz results logs
+   python falsify/sam_bench.py --mode calib --out results > logs/calib.log 2>&1
+   python falsify/sam_bench.py --mode solvercheck --a 0.85 --out results > logs/solvercheck.log 2>&1
+   ( while sleep 1200; do tar czf sam_results_shard<i>_partial.tgz results logs; done ) &
+   SNAP=$!
+   python falsify/sam_bench.py --mode all --a 0.85 --workers 31 --shard <i>/7 --out results > logs/all_shard<i>.log 2>&1; echo "EXIT $?" | tee -a logs/all_shard<i>.log
+   kill $SNAP
+   tar czf sam_results_shard<i>.tgz results logs falsify; sha256sum sam_results_shard<i>.tgz
    ```
+   While the run is going, save the newest sam_results_shard<i>_partial.tgz as a Lor artifact at least once an hour (overwrite the previous one), so an expiry never loses finished runs.
    Each shard is 30-31 runs on 31 cores, i.e. one wave: about 1-2 h. Runs already finished are skipped if the command is restarted. The summary table each shard prints at the end covers only its own runs; that is expected (I merge the 7 shards myself). Do not edit the script; if something fails, report it verbatim.
 
 4. Wait for all seven to finish yourself (do not ask me to check back), then deliver:
-   - save the seven sam_results_shard<i>.tgz as Lor artifacts and give me the links;
+   - save the seven sam_results_shard<i>.tgz as Lor artifacts and give me the links and their sha256s;
    - paste in full: logs/calib.log (last 3 lines) and logs/solvercheck.log from shard0, and the first line plus the last 5 lines of each logs/all_shard<i>.log;
-   - say how many result files exist in results/runs/ on each VM (30 or 31) and how many contain an "error" field;
+   - say how many result files exist in results/runs/ on each VM (30 or 31), how many contain an "error" field, how many have "diverged": true, and the min/max of "wall_s";
+   - on shard0, after copying the results/runs/*.json of all seven shards into one folder merged/runs/ (scp or the artifacts), run `python falsify/sam_bench.py --mode verdict --out merged > logs/verdict.log 2>&1` and paste logs/verdict.log in full. If merging across VMs is not possible, skip this; I will do it.
    - then delete all seven VMs, show `lor vm get` proving each is gone, and the estimated credit used.
 
 Do not interpret the numbers; report verbatim and flag anything unusual.
@@ -76,7 +84,7 @@ import time
 import numpy as np
 
 p = argparse.ArgumentParser()
-p.add_argument("--mode", required=True, choices=["calib", "run", "all", "summarize", "timing", "solvercheck"])
+p.add_argument("--mode", required=True, choices=["calib", "run", "all", "summarize", "verdict", "timing", "solvercheck"])
 p.add_argument("--method", default="erm")
 p.add_argument("--hp", type=float, default=0.0)
 p.add_argument("--seed", type=int, default=0)
@@ -150,6 +158,10 @@ def get_a():
 def train_one(method, hp, seed, a, iters):
     import torch
     torch.set_num_threads(1)
+    try:
+        torch.set_num_interop_threads(1)
+    except RuntimeError:  # already set in this worker process
+        pass
     torch.manual_seed(seed)
     D = make_data(a)
     T = {s: {k: torch.tensor(v, dtype=torch.float32) for k, v in D[s].items()} for s in D}
@@ -189,6 +201,7 @@ def train_one(method, hp, seed, a, iters):
         return l
 
     t0 = time.time()
+    diverged_at = None
     for it in range(iters):
         opt.zero_grad()
         if method in ("sam", "asam", "fsam"):
@@ -217,17 +230,25 @@ def train_one(method, hp, seed, a, iters):
             l.backward()
         opt.step()
         sched.step()
-        if not math.isfinite(float(l.detach())):
+        if not math.isfinite(float(l.detach())) or not math.isfinite(float(alpha_t.detach())):
+            diverged_at = it
             break
     with torch.no_grad():
         res = dict(method=method, hp=hp, seed=seed, a=a, iters=iters, alpha_hat=float(alpha_t),
-                   theta_error=abs(float(alpha_t) - ALPHA), train_loss=float(l.detach()), wall_s=time.time() - t0)
+                   theta_error=abs(float(alpha_t) - ALPHA), train_loss=float(l.detach()), wall_s=time.time() - t0,
+                   diverged=diverged_at is not None, diverged_at=diverged_at)
         for s in ["val", "test"]:
             yp = predict(T[s]["x"])
             res[f"{s}_rmse"] = float(torch.sqrt(((yp - T[s]["y"]) ** 2).mean()))
             res[f"{s}_rmse_clean"] = float(torch.sqrt(((yp - T[s]["clean"][:, 1:]) ** 2).mean()))
             # per-sequence RMSE: sqrt(mean over pairs of ||y - y_hat||_F^2), the likely scale of the paper's y-error
             res[f"{s}_rmse_seq"] = float(torch.sqrt(((yp - T[s]["y"]) ** 2).sum((1, 2)).mean()))
+    if res["diverged"] or not all(math.isfinite(res[k]) for k in ("theta_error", "val_rmse", "test_rmse")):
+        # a diverged run can never be selected: its errors are +inf, never NaN (NaN breaks min())
+        res["diverged"] = True
+        for k in ("theta_error", "val_rmse", "test_rmse", "val_rmse_seq", "test_rmse_seq", "val_rmse_clean",
+                  "test_rmse_clean"):
+            res[k] = float("inf")
     return res
 
 
@@ -240,15 +261,19 @@ def run_cfg(cfg):
         r = train_one(method, hp, seed, a, iters)
     except Exception as e:  # noqa: BLE001
         r = dict(method=method, hp=hp, seed=seed, error=repr(e))
-    json.dump(r, open(f, "w"), indent=1)
+    with open(f + ".tmp", "w") as fh:  # atomic: a killed worker never leaves a truncated result file
+        json.dump(r, fh, indent=1)
+    os.replace(f + ".tmp", f)
     print(json.dumps(r), flush=True)
     return r
 
 
 # ------------------------------------------------------------------------------------------------------- summarize
 def summarize():
-    R = [json.load(open(f)) for f in glob.glob(os.path.join(args.out, "runs", "*.json"))]
-    R = [r for r in R if "error" not in r]
+    R_all = [json.load(open(f)) for f in glob.glob(os.path.join(args.out, "runs", "*.json"))]
+    R = [r for r in R_all if "error" not in r]
+    n_err = len(R_all) - len(R)
+    n_div = sum(1 for r in R if r.get("diverged"))
     out = {}
     for m in GRID:
         cells = {}
@@ -256,6 +281,8 @@ def summarize():
             rs = [r for r in R if r["method"] == m and abs(r["hp"] - hp) < 1e-12]
             if len(rs) < len(SEEDS):
                 continue
+            if any(r.get("diverged") for r in rs):
+                continue  # a hyperparameter with any diverged seed is not selectable (reported in the counts)
             te = np.array([r["theta_error"] for r in rs])
             cells[hp] = dict(theta_mean=te.mean(), theta_sd=te.std(ddof=1), val_rmse=np.mean([r["val_rmse"] for r in rs]),
                              test_rmse=np.mean([r["test_rmse"] for r in rs]),
@@ -275,7 +302,44 @@ def summarize():
               f"| {b['hp']:<6g} {100 * b['theta_mean']:6.2f} +- {100 * b['theta_sd']:5.2f}  {100 * b['test_rmse']:6.3f}")
     print("paper Table 1 (x1e-2): erm 30.8+-2.25, p-reg 13.4+-2.41, f-reg 18.7+-3.67, sam 1.32+-0.65, asam 3.22, "
           "fsam 1.32+-0.91; y-error 6.74, 6.45, 6.75, 6.43, 6.46, 6.43")
+    print(f"runs: {len(R_all)} files, {n_err} with an error field, {n_div} diverged")
     json.dump(out, open(os.path.join(args.out, "summary.json"), "w"), indent=1, default=float)
+    return out, len(R_all), n_err, n_div
+
+
+def verdict():
+    """The README decision rule, applied mechanically to the merged results/runs/ of all shards."""
+    out, n_files, n_err, n_div = summarize()
+    expected = sum(len(v) for v in GRID.values()) * len(SEEDS)
+    print(f"\nVERDICT INPUT: {n_files} run files (expected {expected}), {n_err} errors, {n_div} diverged")
+    if n_files != expected or any(m not in out for m in ("erm", "p-reg", "f-reg", "sam", "fsam")):
+        print("VERDICT: cannot be evaluated (missing runs or methods)")
+        return
+    th = {m: out[m]["select_by_theta"] for m in out}
+    worst_base = min(th["p-reg"]["theta_mean"], th["f-reg"]["theta_mean"])
+    gate = all(3 * th[m]["theta_mean"] <= worst_base for m in ("sam", "fsam")) and \
+        all(th["erm"]["theta_mean"] >= th[m]["theta_mean"] for m in out if m != "erm")
+    print(f"GATE (theta selection): sam {th['sam']['theta_mean']:.4f}, fsam {th['fsam']['theta_mean']:.4f}, "
+          f"p-reg {th['p-reg']['theta_mean']:.4f}, f-reg {th['f-reg']['theta_mean']:.4f}, erm {th['erm']['theta_mean']:.4f}"
+          f" -> {'PASS' if gate else 'FAIL'}")
+    va = {m: out[m]["select_by_val"] for m in out}
+    base = min(("p-reg", "f-reg"), key=lambda m: va[m]["theta_mean"])
+    b = va[base]
+    keeps = {}
+    for m in ("sam", "fsam"):
+        s_ = va[m]
+        ratio = b["theta_mean"] / s_["theta_mean"] if s_["theta_mean"] > 0 else float("inf")
+        overlap = (s_["theta_mean"] + s_["theta_sd"]) >= (b["theta_mean"] - b["theta_sd"])
+        keeps[m] = ratio >= 3 and not overlap
+        print(f"STEP 2 (val selection): {m} hp {s_['hp']:g} theta {s_['theta_mean']:.4f} +- {s_['theta_sd']:.4f} vs {base} "
+              f"hp {b['hp']:g} theta {b['theta_mean']:.4f} +- {b['theta_sd']:.4f}: ratio {ratio:.2f}x, "
+              f"intervals {'overlap' if overlap else 'separate'} -> {'KEEPS' if keeps[m] else 'LOSES'} advantage")
+    if not gate:
+        v = "INCONCLUSIVE (fidelity gate failed)"
+    else:
+        lost = sum(not k for k in keeps.values())
+        v = {2: "FALSIFIED", 1: "PARTIALLY FALSIFIED", 0: "NOT FALSIFIED"}[lost]
+    print("VERDICT:", v, flush=True)
 
 
 def solvercheck():
@@ -315,6 +379,8 @@ if __name__ == "__main__":
         with mp.get_context("spawn").Pool(args.workers) as pool:
             list(pool.imap_unordered(run_cfg, cfgs))
         summarize()
+    elif args.mode == "verdict":
+        verdict()
     else:
         summarize()
 ```
