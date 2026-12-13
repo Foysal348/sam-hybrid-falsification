@@ -18,6 +18,7 @@ decay (1e-6 here; the value is not given). Methods (Sec. 5.3):
   p-reg  MSE + lambda_p ||phi||^2
   f-reg  MSE + lambda_f mean ||g_phi(v)||^2 over the states of the predicted trajectories
   sam    SAM perturbing phi only: eps = rho grad_phi / ||grad_phi||; update (theta, phi) with the gradient at phi + eps
+  asam   adaptive SAM (Kwon et al.), phi only: eps = rho T^2 g / ||T g||, T = |phi| + 0.01
   fsam   same with a diagonal-Fisher geometry: eps = rho F^-1 g / sqrt(g^T F^-1 g), F = 1 + eta g^2, eta = 1
 Metrics: theta-error = |alpha_t - 1| (alpha = 1, so absolute = relative); y-error = test RMSE (also per-sequence RMSE, sqrt of
 the mean squared Frobenius norm over pairs). Both also on validation.
@@ -55,12 +56,13 @@ os.makedirs(args.out, exist_ok=True)
 ALPHA, BETA, GAMMA = 1.0, -1.0, 0.05
 DT, MY, NOISE, NPAIR = 0.1, 10, 0.01, 100
 SEEDS = [0, 1, 2, 3, 4]
-GRID = {
+GRID = {  # the grids legible on the paper's Figure 5(c) (Duffing), arXiv v2 HTML
     "erm": [0.0],
-    "p-reg": [0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0],
-    "f-reg": [0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 1.0],
-    "sam": [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0],
-    "fsam": [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0],
+    "p-reg": [0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0],
+    "f-reg": [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0],
+    "sam": [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0],
+    "asam": [0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0],
+    "fsam": [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0],
 }
 
 
@@ -153,13 +155,17 @@ def train_one(method, hp, seed, a, iters):
     t0 = time.time()
     for it in range(iters):
         opt.zero_grad()
-        if method in ("sam", "fsam"):
+        if method in ("sam", "asam", "fsam"):
             l = loss_fn()
             gr = torch.autograd.grad(l, phi)
             with torch.no_grad():
                 if method == "sam":
                     nrm = torch.sqrt(sum((q ** 2).sum() for q in gr)) + 1e-12
                     eps = [hp * q / nrm for q in gr]
+                elif method == "asam":
+                    tw = [w.abs() + 0.01 for w in phi]
+                    nrm = torch.sqrt(sum(((t * q) ** 2).sum() for t, q in zip(tw, gr))) + 1e-12
+                    eps = [hp * t * t * q / nrm for t, q in zip(tw, gr)]
                 else:
                     finv = [1.0 / (1.0 + q ** 2) for q in gr]
                     nrm = torch.sqrt(sum((fi * q ** 2).sum() for fi, q in zip(finv, gr))) + 1e-12
@@ -231,8 +237,8 @@ def summarize():
         a, b = o["select_by_theta"], o["select_by_val"]
         print(f"{m:8s} | {a['hp']:<6g} {100 * a['theta_mean']:6.2f} +- {100 * a['theta_sd']:5.2f}  {100 * a['test_rmse']:6.3f} "
               f"| {b['hp']:<6g} {100 * b['theta_mean']:6.2f} +- {100 * b['theta_sd']:5.2f}  {100 * b['test_rmse']:6.3f}")
-    print("paper Table 1 (x1e-2): erm 30.8+-2.25, p-reg 13.4+-2.41, f-reg 18.7+-3.67, sam 1.32+-0.65, fsam 1.32+-0.91; "
-          "y-error 6.74, 6.45, 6.75, 6.43, 6.43")
+    print("paper Table 1 (x1e-2): erm 30.8+-2.25, p-reg 13.4+-2.41, f-reg 18.7+-3.67, sam 1.32+-0.65, asam 3.22, "
+          "fsam 1.32+-0.91; y-error 6.74, 6.45, 6.75, 6.43, 6.46, 6.43")
     json.dump(out, open(os.path.join(args.out, "summary.json"), "w"), indent=1, default=float)
 
 
@@ -266,7 +272,7 @@ if __name__ == "__main__":
         os.makedirs(os.path.join(args.out, "runs"), exist_ok=True)
         a = get_a()
         cfgs = [(m, hp, s, a, args.iters) for m in GRID for hp in GRID[m] for s in SEEDS]
-        cfgs.sort(key=lambda c: c[0] not in ("sam", "fsam"))  # the slower SAM runs first
+        cfgs.sort(key=lambda c: c[0] not in ("sam", "asam", "fsam"))  # the slower SAM runs first
         si, sn = map(int, args.shard.split("/"))
         cfgs = cfgs[si::sn]
         print(f"shard {args.shard}: {len(cfgs)} runs on {args.workers} workers, a = {a}", flush=True)

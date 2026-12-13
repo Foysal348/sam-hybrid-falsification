@@ -1,6 +1,6 @@
-New job (a different paper): arXiv 2602.06837, sharpness-aware hybrid model learning, Duffing oscillator. CPU only, no GPU. The grid is 145 single-thread training runs, split into 5 shards of 29. Please do exactly this:
+New job (a different paper): arXiv 2602.06837, sharpness-aware hybrid model learning, Duffing oscillator. CPU only, no GPU. The grid is 215 single-thread training runs, split into 7 shards of 30-31. Please do exactly this:
 
-1. Start FIVE CPU-only VMs (no GPU), each 31 vCPU + 32 GiB RAM, internet on, nonpreemptible, expiry 6 hours (safety net only; no cost cap; let them finish). Call them shard0 ... shard4. On each VM put steps 2-3 in ONE run so it finishes on its own. Report `nproc` of each.
+1. Start SEVEN CPU-only VMs (no GPU), each 31 vCPU + 32 GiB RAM, internet on, nonpreemptible, expiry 6 hours (safety net only; no cost cap; let them finish). Call them shard0 ... shard6. On each VM put steps 2-3 in ONE run so it finishes on its own. Report `nproc` of each.
 
 2. Setup on every VM:
    ```
@@ -11,24 +11,24 @@ New job (a different paper): arXiv 2602.06837, sharpness-aware hybrid model lear
    python3 -m pip install -q numpy scipy
    python3 -c "import torch, numpy, scipy; print(torch.__version__, numpy.__version__, scipy.__version__)"
    ```
-   Expected sha256: f0071ade0a1ca5caf96bfe22e90ef371d58c42c9dce069b8a37ad67c89293069  (if it differs, tell me and stop).
+   Expected sha256: 31f519e4603b751689eda49a661a54f1bf60617a2d71435cc2c5ae2fa39f527f  (if it differs, tell me and stop).
 
-3. Run on VM shard<i> (i = 0..4), from ~/sam, all output to logs:
+3. Run on VM shard<i> (i = 0..6), from ~/sam, all output to logs:
    ```
    mkdir -p logs
    export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
    python3 falsify/sam_bench.py --mode calib --out results > logs/calib.log 2>&1
    python3 falsify/sam_bench.py --mode solvercheck --a 0.85 --out results > logs/solvercheck.log 2>&1
-   python3 falsify/sam_bench.py --mode all --a 0.85 --workers 31 --shard <i>/5 --out results > logs/all_shard<i>.log 2>&1
+   python3 falsify/sam_bench.py --mode all --a 0.85 --workers 31 --shard <i>/7 --out results > logs/all_shard<i>.log 2>&1
    tar czf sam_results_shard<i>.tgz results logs
    ```
-   Each shard is 29 runs on 31 cores, i.e. one wave: about 1-2 h. Runs already finished are skipped if the command is restarted. The summary table each shard prints at the end covers only its own 29 runs; that is expected (I merge the 5 shards myself). Do not edit the script; if something fails, report it verbatim.
+   Each shard is 30-31 runs on 31 cores, i.e. one wave: about 1-2 h. Runs already finished are skipped if the command is restarted. The summary table each shard prints at the end covers only its own runs; that is expected (I merge the 7 shards myself). Do not edit the script; if something fails, report it verbatim.
 
-4. Wait for all five to finish yourself (do not ask me to check back), then deliver:
-   - save the five sam_results_shard<i>.tgz as Lor artifacts and give me the links;
+4. Wait for all seven to finish yourself (do not ask me to check back), then deliver:
+   - save the seven sam_results_shard<i>.tgz as Lor artifacts and give me the links;
    - paste in full: logs/calib.log (last 3 lines) and logs/solvercheck.log from shard0, and the first line plus the last 5 lines of each logs/all_shard<i>.log;
-   - say how many result files exist in results/runs/ on each VM (should be 29) and how many contain an "error" field;
-   - then delete all five VMs, show `lor vm get` proving each is gone, and the estimated credit used.
+   - say how many result files exist in results/runs/ on each VM (30 or 31) and how many contain an "error" field;
+   - then delete all seven VMs, show `lor vm get` proving each is gone, and the estimated credit used.
 
 Do not interpret the numbers; report verbatim and flag anything unusual.
 
@@ -54,6 +54,7 @@ decay (1e-6 here; the value is not given). Methods (Sec. 5.3):
   p-reg  MSE + lambda_p ||phi||^2
   f-reg  MSE + lambda_f mean ||g_phi(v)||^2 over the states of the predicted trajectories
   sam    SAM perturbing phi only: eps = rho grad_phi / ||grad_phi||; update (theta, phi) with the gradient at phi + eps
+  asam   adaptive SAM (Kwon et al.), phi only: eps = rho T^2 g / ||T g||, T = |phi| + 0.01
   fsam   same with a diagonal-Fisher geometry: eps = rho F^-1 g / sqrt(g^T F^-1 g), F = 1 + eta g^2, eta = 1
 Metrics: theta-error = |alpha_t - 1| (alpha = 1, so absolute = relative); y-error = test RMSE (also per-sequence RMSE, sqrt of
 the mean squared Frobenius norm over pairs). Both also on validation.
@@ -91,12 +92,13 @@ os.makedirs(args.out, exist_ok=True)
 ALPHA, BETA, GAMMA = 1.0, -1.0, 0.05
 DT, MY, NOISE, NPAIR = 0.1, 10, 0.01, 100
 SEEDS = [0, 1, 2, 3, 4]
-GRID = {
+GRID = {  # the grids legible on the paper's Figure 5(c) (Duffing), arXiv v2 HTML
     "erm": [0.0],
-    "p-reg": [0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0],
-    "f-reg": [0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 1.0],
-    "sam": [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0],
-    "fsam": [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0],
+    "p-reg": [0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0],
+    "f-reg": [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0],
+    "sam": [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0],
+    "asam": [0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0],
+    "fsam": [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0],
 }
 
 
@@ -189,13 +191,17 @@ def train_one(method, hp, seed, a, iters):
     t0 = time.time()
     for it in range(iters):
         opt.zero_grad()
-        if method in ("sam", "fsam"):
+        if method in ("sam", "asam", "fsam"):
             l = loss_fn()
             gr = torch.autograd.grad(l, phi)
             with torch.no_grad():
                 if method == "sam":
                     nrm = torch.sqrt(sum((q ** 2).sum() for q in gr)) + 1e-12
                     eps = [hp * q / nrm for q in gr]
+                elif method == "asam":
+                    tw = [w.abs() + 0.01 for w in phi]
+                    nrm = torch.sqrt(sum(((t * q) ** 2).sum() for t, q in zip(tw, gr))) + 1e-12
+                    eps = [hp * t * t * q / nrm for t, q in zip(tw, gr)]
                 else:
                     finv = [1.0 / (1.0 + q ** 2) for q in gr]
                     nrm = torch.sqrt(sum((fi * q ** 2).sum() for fi, q in zip(finv, gr))) + 1e-12
@@ -267,8 +273,8 @@ def summarize():
         a, b = o["select_by_theta"], o["select_by_val"]
         print(f"{m:8s} | {a['hp']:<6g} {100 * a['theta_mean']:6.2f} +- {100 * a['theta_sd']:5.2f}  {100 * a['test_rmse']:6.3f} "
               f"| {b['hp']:<6g} {100 * b['theta_mean']:6.2f} +- {100 * b['theta_sd']:5.2f}  {100 * b['test_rmse']:6.3f}")
-    print("paper Table 1 (x1e-2): erm 30.8+-2.25, p-reg 13.4+-2.41, f-reg 18.7+-3.67, sam 1.32+-0.65, fsam 1.32+-0.91; "
-          "y-error 6.74, 6.45, 6.75, 6.43, 6.43")
+    print("paper Table 1 (x1e-2): erm 30.8+-2.25, p-reg 13.4+-2.41, f-reg 18.7+-3.67, sam 1.32+-0.65, asam 3.22, "
+          "fsam 1.32+-0.91; y-error 6.74, 6.45, 6.75, 6.43, 6.46, 6.43")
     json.dump(out, open(os.path.join(args.out, "summary.json"), "w"), indent=1, default=float)
 
 
@@ -302,7 +308,7 @@ if __name__ == "__main__":
         os.makedirs(os.path.join(args.out, "runs"), exist_ok=True)
         a = get_a()
         cfgs = [(m, hp, s, a, args.iters) for m in GRID for hp in GRID[m] for s in SEEDS]
-        cfgs.sort(key=lambda c: c[0] not in ("sam", "fsam"))  # the slower SAM runs first
+        cfgs.sort(key=lambda c: c[0] not in ("sam", "asam", "fsam"))  # the slower SAM runs first
         si, sn = map(int, args.shard.split("/"))
         cfgs = cfgs[si::sn]
         print(f"shard {args.shard}: {len(cfgs)} runs on {args.workers} workers, a = {a}", flush=True)

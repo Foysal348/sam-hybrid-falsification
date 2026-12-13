@@ -22,9 +22,13 @@ docstring lists every choice the paper leaves open:
 - **Training.** float32. Weight decay 1e-6. Initial α̃ = 0.5.
 - **fsam.** Uses a diagonal-Fisher approximation.
 
+## Context from the review (OpenReview forum jeJb9vl2gZ)
+
+A reviewer asked for exactly this test: Table 1 "using a deployable checkpoint rule (validation y-error or fixed-budget early stopping) instead of oracle θ-error". The author answered that training stops at a fixed budget, but that "λp, λf, and ρ are chosen based on the oracle θ-error for all the methods", and the reviewer noted that model selection therefore "uses the ground-truth theta one level up". The validation-selected numbers were not reported. The author also confirmed that in Appendix D.3 β is −1, not 1 (my data use β = −1).
+
 ## Decision rule (written and pushed before any training run)
 
-Grid: 7 values per hyperparameter (λp 0.1–100, λf 0.001–1, ρ 0.01–1, as on the paper's Figure 5 axes), 5 seeds (0–4), 20000 iterations, the same data for every run.
+Grid (updated before any training run, after reading the arXiv v2 HTML figures): the exact values legible on the paper's Figure 5(c) for Duffing. λp ∈ {0.03, 0.1, 0.3, 1, 3, 10, 30, 100}; λf ∈ {0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1}; ρ ∈ {0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2} for sam and fsam; ρ ∈ {0.1, …, 20} (8 values) for asam. asam is reported but does not enter the rule (the card's claim is about sam and fsam). 5 seeds (0–4), 20000 iterations, the same data for every run. (My first grid had 7 values per method on the figure's axis ranges; no run had been made with it.)
 
 1. **Fidelity gate.** I select each method's hyperparameter by mean θ-error, the paper's selection.
    - The paper's ordering must reappear in my runs: sam and fsam at least 3x below both p-reg and f-reg, and erm the worst.
