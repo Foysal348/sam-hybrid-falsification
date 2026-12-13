@@ -1,8 +1,8 @@
-New job (a different paper): arXiv 2602.06837, sharpness-aware hybrid model learning, Duffing oscillator. CPU only, no GPU. Please do exactly this:
+New job (a different paper): arXiv 2602.06837, sharpness-aware hybrid model learning, Duffing oscillator. CPU only, no GPU. The grid is 145 single-thread training runs, split into 5 shards of 29. Please do exactly this:
 
-1. Start ONE CPU-only VM (no GPU) with as many vCPUs as you can get (ideally 150 or more; my account allows up to 5,000 reserved vCPUs), internet on, nonpreemptible, expiry 6 hours (safety net only; no cost cap; let it finish). Put steps 2-4 in ONE run so it can finish and delete the VM without me. Report `nproc`.
+1. Start FIVE CPU-only VMs (no GPU), each 31 vCPU + 32 GiB RAM, internet on, nonpreemptible, expiry 6 hours (safety net only; no cost cap; let them finish). Call them shard0 ... shard4. On each VM put steps 2-3 in ONE run so it finishes on its own. Report `nproc` of each.
 
-2. Setup:
+2. Setup on every VM:
    ```
    mkdir -p ~/sam/falsify && cd ~/sam
    # save the script below as falsify/sam_bench.py EXACTLY as given (do not edit it)
@@ -11,24 +11,24 @@ New job (a different paper): arXiv 2602.06837, sharpness-aware hybrid model lear
    python3 -m pip install -q numpy scipy
    python3 -c "import torch, numpy, scipy; print(torch.__version__, numpy.__version__, scipy.__version__)"
    ```
-   Expected sha256: a31851587be7d908f07339df25794aadf42496712a5b7a0f62e95a1fdeded789  (if it differs, tell me and stop).
+   Expected sha256: f0071ade0a1ca5caf96bfe22e90ef371d58c42c9dce069b8a37ad67c89293069  (if it differs, tell me and stop).
 
-3. Run (from ~/sam), all output to logs:
+3. Run on VM shard<i> (i = 0..4), from ~/sam, all output to logs:
    ```
    mkdir -p logs
    export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
    python3 falsify/sam_bench.py --mode calib --out results > logs/calib.log 2>&1
    python3 falsify/sam_bench.py --mode solvercheck --a 0.85 --out results > logs/solvercheck.log 2>&1
-   python3 falsify/sam_bench.py --mode all --a 0.85 --workers $(nproc) --out results > logs/all.log 2>&1
-   tar czf sam_results.tgz results logs
+   python3 falsify/sam_bench.py --mode all --a 0.85 --workers 31 --shard <i>/5 --out results > logs/all_shard<i>.log 2>&1
+   tar czf sam_results_shard<i>.tgz results logs
    ```
-   The grid is 145 training runs (one CPU thread each). One run takes roughly 20-90 min depending on the method and the CPU, so with 145+ vCPUs the whole job should take about 1-2 h. Runs already finished are skipped if the command is restarted. Do not edit the script; if something fails, report it verbatim.
+   Each shard is 29 runs on 31 cores, i.e. one wave: about 1-2 h. Runs already finished are skipped if the command is restarted. The summary table each shard prints at the end covers only its own 29 runs; that is expected (I merge the 5 shards myself). Do not edit the script; if something fails, report it verbatim.
 
-4. Wait for the run to finish yourself (do not ask me to check back), then deliver:
-   - save sam_results.tgz as a Lor artifact and give me the link;
-   - paste in full: logs/calib.log (last 3 lines are enough), logs/solvercheck.log, the summary table at the end of logs/all.log (from the line starting "method   |" to the end), and results/summary.json;
-   - say how many runs ended with an "error" field, if any;
-   - then delete the VM, show `lor vm get` proving it is gone, and the estimated credit used.
+4. Wait for all five to finish yourself (do not ask me to check back), then deliver:
+   - save the five sam_results_shard<i>.tgz as Lor artifacts and give me the links;
+   - paste in full: logs/calib.log (last 3 lines) and logs/solvercheck.log from shard0, and the first line plus the last 5 lines of each logs/all_shard<i>.log;
+   - say how many result files exist in results/runs/ on each VM (should be 29) and how many contain an "error" field;
+   - then delete all five VMs, show `lor vm get` proving each is gone, and the estimated credit used.
 
 Do not interpret the numbers; report verbatim and flag anything unusual.
 
@@ -61,7 +61,7 @@ the mean squared Frobenius norm over pairs). Both also on validation.
 Modes:
   calib                       pick the initial-condition range a
   run --method M --hp H --seed S [--a A]     one training run -> JSON
-  all --workers N [--a A]     the full grid in parallel (one thread per run)
+  all --workers N [--a A] [--shard i/n]   the full grid (or shard i of n) in parallel (one thread per run)
   summarize                   selection by theta-error (paper) and by validation y-error (criterion)
 """
 import argparse
@@ -84,6 +84,7 @@ p.add_argument("--iters", type=int, default=20000)
 p.add_argument("--workers", type=int, default=os.cpu_count())
 p.add_argument("--out", default="results")
 p.add_argument("--substeps", type=int, default=2)
+p.add_argument("--shard", default="0/1", help="i/n: run only every n-th config starting at i (split the grid over n machines)")
 args = p.parse_args()
 os.makedirs(args.out, exist_ok=True)
 
@@ -302,7 +303,9 @@ if __name__ == "__main__":
         a = get_a()
         cfgs = [(m, hp, s, a, args.iters) for m in GRID for hp in GRID[m] for s in SEEDS]
         cfgs.sort(key=lambda c: c[0] not in ("sam", "fsam"))  # the slower SAM runs first
-        print(f"{len(cfgs)} runs on {args.workers} workers, a = {a}", flush=True)
+        si, sn = map(int, args.shard.split("/"))
+        cfgs = cfgs[si::sn]
+        print(f"shard {args.shard}: {len(cfgs)} runs on {args.workers} workers, a = {a}", flush=True)
         with mp.get_context("spawn").Pool(args.workers) as pool:
             list(pool.imap_unordered(run_cfg, cfgs))
         summarize()

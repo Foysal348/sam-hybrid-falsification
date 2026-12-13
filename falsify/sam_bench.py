@@ -25,7 +25,7 @@ the mean squared Frobenius norm over pairs). Both also on validation.
 Modes:
   calib                       pick the initial-condition range a
   run --method M --hp H --seed S [--a A]     one training run -> JSON
-  all --workers N [--a A]     the full grid in parallel (one thread per run)
+  all --workers N [--a A] [--shard i/n]   the full grid (or shard i of n) in parallel (one thread per run)
   summarize                   selection by theta-error (paper) and by validation y-error (criterion)
 """
 import argparse
@@ -48,6 +48,7 @@ p.add_argument("--iters", type=int, default=20000)
 p.add_argument("--workers", type=int, default=os.cpu_count())
 p.add_argument("--out", default="results")
 p.add_argument("--substeps", type=int, default=2)
+p.add_argument("--shard", default="0/1", help="i/n: run only every n-th config starting at i (split the grid over n machines)")
 args = p.parse_args()
 os.makedirs(args.out, exist_ok=True)
 
@@ -266,7 +267,9 @@ if __name__ == "__main__":
         a = get_a()
         cfgs = [(m, hp, s, a, args.iters) for m in GRID for hp in GRID[m] for s in SEEDS]
         cfgs.sort(key=lambda c: c[0] not in ("sam", "fsam"))  # the slower SAM runs first
-        print(f"{len(cfgs)} runs on {args.workers} workers, a = {a}", flush=True)
+        si, sn = map(int, args.shard.split("/"))
+        cfgs = cfgs[si::sn]
+        print(f"shard {args.shard}: {len(cfgs)} runs on {args.workers} workers, a = {a}", flush=True)
         with mp.get_context("spawn").Pool(args.workers) as pool:
             list(pool.imap_unordered(run_cfg, cfgs))
         summarize()
