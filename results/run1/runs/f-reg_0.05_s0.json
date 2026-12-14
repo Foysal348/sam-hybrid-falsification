@@ -1,0 +1,19 @@
+{
+ "method": "f-reg",
+ "hp": 0.05,
+ "seed": 0,
+ "a": 0.85,
+ "iters": 20000,
+ "alpha_hat": 1.33674156665802,
+ "theta_error": 0.33674156665802,
+ "train_loss": 0.0006236332701519132,
+ "wall_s": 1626.223398923874,
+ "diverged": false,
+ "diverged_at": null,
+ "val_rmse": 0.018846746534109116,
+ "val_rmse_clean": 0.016199862584471703,
+ "val_rmse_seq": 0.08428521454334259,
+ "test_rmse": 0.018398018553853035,
+ "test_rmse_clean": 0.015787696465849876,
+ "test_rmse_seq": 0.08227843046188354
+}

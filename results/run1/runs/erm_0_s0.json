@@ -1,0 +1,19 @@
+{
+ "method": "erm",
+ "hp": 0.0,
+ "seed": 0,
+ "a": 0.85,
+ "iters": 20000,
+ "alpha_hat": 0.5063368082046509,
+ "theta_error": 0.4936631917953491,
+ "train_loss": 0.00018472580995876342,
+ "wall_s": 1521.9227266311646,
+ "diverged": false,
+ "diverged_at": null,
+ "val_rmse": 0.015613052994012833,
+ "val_rmse_clean": 0.012116702273488045,
+ "val_rmse_seq": 0.06982369720935822,
+ "test_rmse": 0.01460554264485836,
+ "test_rmse_clean": 0.011031911708414555,
+ "test_rmse_seq": 0.06531797349452972
+}

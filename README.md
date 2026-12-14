@@ -42,6 +42,27 @@ Grid (updated before any training run, after reading the arXiv v2 HTML figures):
    - **PARTIALLY FALSIFIED** if exactly one of them loses it.
    - **NOT FALSIFIED** if both keep it.
 
+## Result of run 1: INCONCLUSIVE (the fidelity gate failed)
+
+All 215 runs finished: 7 CPU VMs, 0 errors, 0 diverged. `--mode verdict` on the merged runs gives the same output on the VM and on my machine (`results/run1/verdict.txt`).
+
+| method | θ-selection: hp, θ-error ×1e-2 | val-selection: hp, θ-error ×1e-2 | paper ×1e-2 |
+|---|---|---|---|
+| erm | 0, 49.46 ± 0.28 | 0, 49.46 ± 0.28 | 30.8 |
+| p-reg | 100, 36.75 ± 0.28 | 0.03, 39.53 ± 0.55 | 13.4 |
+| f-reg | 0.002, 2.66 ± 0.75 | 0.001, 7.17 ± 2.16 | 18.7 |
+| sam | 2, 21.98 ± 11.78 | 0.1, 38.05 ± 1.03 | 1.32 |
+| fsam | 2, 21.90 ± 11.71 | 0.1, 38.07 ± 1.10 | 1.32 |
+| asam | 10, 26.65 ± 1.30 | 5, 28.44 ± 2.29 | 3.22 |
+
+**The gate failed.** Even under the paper's own selection (the hyperparameter chosen by θ-error), sam and fsam are not 3x below the regularised baselines. f-reg is the best method in my runs, by far. My reimplementation therefore does not reproduce Table 1.
+
+Under the pre-registered rule, that makes the verdict INCONCLUSIVE, and I claim nothing about the paper. The step-2 lines (sam and fsam lose their advantage under validation selection) are printed by the script but do not count.
+
+Notes:
+- At ρ = 2, sam and fsam vary strongly across seeds (SD ≈ 0.12): some seeds reach a low θ-error, others do not.
+- The VM ran the script as it stood before commit 49f8f70 (`results/run1/sam_bench_as_run.py`). The only difference is that 49f8f70 also treats as diverged any older result file that lacks the `diverged` field. All 215 files here have the field, so the result is unaffected.
+
 ## Layout
 
 ```

@@ -1,0 +1,19 @@
+{
+ "method": "p-reg",
+ "hp": 0.1,
+ "seed": 0,
+ "a": 0.85,
+ "iters": 20000,
+ "alpha_hat": 1.3764138221740723,
+ "theta_error": 0.37641382217407227,
+ "train_loss": 0.0018499742727726698,
+ "wall_s": 1550.808852672577,
+ "diverged": false,
+ "diverged_at": null,
+ "val_rmse": 0.03978868946433067,
+ "val_rmse_clean": 0.03867442160844803,
+ "val_rmse_seq": 0.17794042825698853,
+ "test_rmse": 0.045044898986816406,
+ "test_rmse_clean": 0.044210050255060196,
+ "test_rmse_seq": 0.20144693553447723
+}

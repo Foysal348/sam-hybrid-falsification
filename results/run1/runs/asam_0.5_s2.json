@@ -1,0 +1,19 @@
+{
+ "method": "asam",
+ "hp": 0.5,
+ "seed": 2,
+ "a": 0.85,
+ "iters": 20000,
+ "alpha_hat": 0.6039828062057495,
+ "theta_error": 0.3960171937942505,
+ "train_loss": 0.00020330669940449297,
+ "wall_s": 2453.237617254257,
+ "diverged": false,
+ "diverged_at": null,
+ "val_rmse": 0.015258491039276123,
+ "val_rmse_clean": 0.011623885482549667,
+ "val_rmse_seq": 0.06823804974555969,
+ "test_rmse": 0.014121653512120247,
+ "test_rmse_clean": 0.010298561304807663,
+ "test_rmse_seq": 0.0631539523601532
+}
