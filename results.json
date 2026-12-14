@@ -1,0 +1,11 @@
+{
+  "claim_id": "2602.06837/table-1",
+  "reported": 1.32,
+  "measured": 21.98,
+  "metric": "alpha-error x1e-2 of sam, hyperparameter chosen by theta-error (the paper's selection), mean over 5 seeds; fsam 21.90, f-reg 2.66, p-reg 36.75, erm 49.46",
+  "tolerance": "fidelity gate: sam/fsam must be at least ~3x below p-reg and f-reg under the paper's selection, otherwise INCONCLUSIVE (my pre-registered rule)",
+  "verdict": "inconclusive",
+  "entrypoint": "falsify/sam_bench.py",
+  "raw_results": "results/run1/",
+  "hardware": "Lor CPU VMs (7 shards), torch CPU build"
+}

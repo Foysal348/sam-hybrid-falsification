@@ -1,6 +1,6 @@
 # Falsification test: sharpness-aware hybrid model learning (arXiv 2602.06837), Duffing oscillator
 
-Work in progress. The results will be added when the run finishes.
+**Verdict: INCONCLUSIVE.** My reimplementation failed its own fidelity gate, so I make no claim about the paper (details below).
 
 **Claim (card).** "On the Duffing oscillator hybrid neural ODE, SAM-based training estimates α with RMSE 1.32 ± 0.65
 (×10⁻², sam and fsam), versus 13.4 ± 2.41 for p-reg, 18.7 ± 3.67 for f-reg and 30.8 ± 2.25 for erm, while test
@@ -62,6 +62,14 @@ Under the pre-registered rule, that makes the verdict INCONCLUSIVE, and I claim 
 Notes:
 - At ρ = 2, sam and fsam vary strongly across seeds (SD ≈ 0.12): some seeds reach a low θ-error, others do not.
 - The VM ran the script as it stood before commit 49f8f70 (`results/run1/sam_bench_as_run.py`). The only difference is that 49f8f70 also treats as diverged any older result file that lacks the `diverged` field. All 215 files here have the field, so the result is unaffected.
+
+## Agent trace
+
+Raw Claude Code session (personal data removed): [Foysal348/neurips26-falsification-trace](https://huggingface.co/datasets/Foysal348/neurips26-falsification-trace). The runs were executed on Lor CPU VMs (`docs/LOR_PROMPT_S1.txt`, outputs in `results/run1/`).
+
+## Reproduce the verdict
+
+`pip install -r requirements.txt`, then `python falsify/sam_bench.py --mode verdict --out results/run1` (or `docker build -t sam . && docker run sam`). `results.json` holds the headline numbers.
 
 ## Layout
 
